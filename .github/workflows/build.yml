@@ -1,0 +1,63 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+env:
+  GV: 4.4.1
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Pasang Godot
+        run: |
+          base=https://github.com/godotengine/godot-builds/releases/download/$GV-stable
+          curl -sSLfo godot.zip $base/Godot_v$GV-stable_linux.x86_64.zip
+          curl -sSLfo tpl.tpz $base/Godot_v$GV-stable_export_templates.tpz
+          unzip -q godot.zip -d $RUNNER_TEMP
+          mv $RUNNER_TEMP/Godot_v$GV-stable_linux.x86_64 $RUNNER_TEMP/godot
+          mkdir -p ~/.local/share/godot/export_templates/$GV.stable
+          unzip -q tpl.tpz -d $RUNNER_TEMP/tpl
+          mv $RUNNER_TEMP/tpl/templates/* ~/.local/share/godot/export_templates/$GV.stable/
+          rm godot.zip tpl.tpz
+      - name: Unduh tekstur (ambientCG, CC0)
+        run: |
+          get() {
+            if curl -sSLfo t.zip "https://ambientcg.com/get?file=$2_1K-JPG.zip" && unzip -oq t.zip -d t_$1; then
+              cp t_$1/*_Color.jpg tex_$1_color.jpg
+              cp t_$1/*_NormalGL.jpg tex_$1_normal.jpg
+            else
+              echo "::warning::Tekstur $2 gagal diunduh, pakai warna cadangan"
+            fi
+            rm -rf t.zip t_$1
+          }
+          get wall Bricks059
+          get floor PavingStones070
+          get ground Ground037
+          get wood Wood051
+      - name: Siapkan Android
+        run: |
+          keytool -genkeypair -keystore $RUNNER_TEMP/debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -dname "CN=Debug" -keyalg RSA -keysize 2048 -validity 10000
+          mkdir -p ~/.config/godot
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' \
+            "$ANDROID_HOME" "$JAVA_HOME" > ~/.config/godot/editor_settings-4.4.tres
+      - name: Build APK
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ runner.temp }}/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          mkdir -p build
+          $RUNNER_TEMP/godot --headless --import
+          $RUNNER_TEMP/godot --headless --export-debug Android build/kastil.apk
+          test -s build/kastil.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kastil-apk
+          path: build/kastil.apk
