@@ -48,6 +48,21 @@ var phantom_time := 0.0
 var mist: MeshInstance3D
 var clouds := []
 var was_chasing := false
+var has_lantern := false
+var has_gate_key := false
+var gate_open := false
+var queen_awake := false
+var gate_body: StaticBody3D
+var braziers := []
+var lit_order := 0
+var ritual := 0.0
+var ritual_on := false
+var talk := []
+var talk_time := 0.0
+var talk_now := ""
+var flags := {}
+var checkpoint := Vector3.ZERO
+const RITUAL_TIME := 40.0
 var oil := 100.0
 var hp := 100.0
 var inv := {"ramuan": 0, "minyak": 0, "segel": 0, "kunci": 0}
@@ -167,83 +182,26 @@ func cell_of(p: Vector3) -> Vector2i:
 	return Vector2i(clampi(roundi(p.x / CELL), 0, W - 1), clampi(roundi(p.z / CELL), 0, H - 1))
 
 # ---------- TEKSTUR ----------
-func _mat(name: String, tint: Color, rough: float, freq: float) -> StandardMaterial3D:
+func _mat(name: String, scale: float, tint: Color = Color.WHITE) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
-	m.roughness = rough
+	m.albedo_texture = load("res://aset/t/%s.jpg" % name)
+	m.albedo_color = tint
+	m.normal_enabled = true
+	m.normal_texture = load("res://aset/t/%s_n.jpg" % name)
+	m.normal_scale = 1.3
+	m.roughness = 0.92
 	m.uv1_triplanar = true
 	m.uv1_world_triplanar = true
-	m.uv1_scale = Vector3.ONE * 0.35
-	m.normal_enabled = true
-	var file := "res://tex_%s_color.jpg" % name
-	if ResourceLoader.exists(file):
-		m.albedo_texture = load(file)
-		m.albedo_color = Color(0.5, 0.56, 0.6) if name == "floor" else tint.lightened(0.45)
-		var n := "res://tex_%s_normal.jpg" % name
-		if ResourceLoader.exists(n):
-			m.normal_texture = load(n)
-	else:
-		# cadangan kalau tekstur gagal diunduh
-		m.albedo_color = tint
-		var noise := FastNoiseLite.new()
-		noise.frequency = freq
-		var tex := NoiseTexture2D.new()
-		tex.seamless = true
-		tex.as_normal_map = true
-		tex.bump_strength = 6.0
-		tex.noise = noise
-		m.normal_texture = tex
-	return m
-
-func _stone_wall() -> StandardMaterial3D:
-	var size := 384
-	var img := Image.create(size, size, false, Image.FORMAT_RGB8)
-	var bump := Image.create(size, size, false, Image.FORMAT_RGB8)
-	var noise := FastNoiseLite.new()
-	noise.seed = 5
-	noise.frequency = 0.018
-	var grain := FastNoiseLite.new()
-	grain.seed = 9
-	grain.frequency = 0.09
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 31
-	var shade := []
-	for i in 64:
-		shade.append(rng.randf_range(0.72, 1.12))
-	for x in size:
-		for y in size:
-			var wy := y + grain.get_noise_2d(x, y) * 7.0
-			var row := int(floor(wy / 64.0))
-			var wx := x + posmod(row, 2) * 48.0 + grain.get_noise_2d(x + 200, y) * 9.0
-			var col := int(floor(wx / 96.0))
-			var edge := minf(minf(fposmod(wx, 96.0), 96.0 - fposmod(wx, 96.0)), minf(fposmod(wy, 64.0), 64.0 - fposmod(wy, 64.0)))
-			var mortar := edge < 3.0
-			var g: float = 0.46 * shade[posmod(row, 6) * 8 + posmod(col, 4)] + grain.get_noise_2d(x * 2, y * 2) * 0.13
-			g *= 0.8 + 0.35 * noise.get_noise_2d(x * 2.3 + 90, y * 0.5)
-			if mortar:
-				g *= 0.42
-			var out := Color(g, g * 1.01, g * 1.05)
-			var green := clampf(noise.get_noise_2d(x, y) * 3.5 - 0.3, 0.0, 1.0) * (0.75 if mortar else 0.4)
-			img.set_pixel(x, y, out.lerp(Color(g * 0.45, g * 0.75, g * 0.3), green))
-			var h := clampf(edge / 10.0, 0.0, 1.0) * 0.8 + grain.get_noise_2d(x, y) * 0.3
-			bump.set_pixel(x, y, Color(h, h, h))
-	img.generate_mipmaps()
-	bump.bump_map_to_normal_map(5.0)
-	bump.generate_mipmaps()
-	var m := StandardMaterial3D.new()
-	m.albedo_texture = ImageTexture.create_from_image(img)
-	m.normal_enabled = true
-	m.normal_texture = ImageTexture.create_from_image(bump)
-	m.roughness = 0.95
-	m.uv1_triplanar = true
-	m.uv1_world_triplanar = true
-	m.uv1_scale = Vector3.ONE * 0.4
+	m.uv1_scale = Vector3.ONE * scale
 	return m
 
 func _build_materials() -> void:
-	mats.wall = _stone_wall()
-	mats.floor = _mat("floor", Color(0.26, 0.24, 0.22), 0.85, 0.02)
-	mats.ground = _mat("ground", Color(0.17, 0.13, 0.09), 1.0, 0.05)
-	mats.wood = _mat("wood", Color(0.2, 0.12, 0.07), 0.8, 0.08)
+	mats.wall = _mat("wall", 0.3, Color(0.82, 0.86, 0.9))
+	mats.floor = _mat("floor", 0.33, Color(0.56, 0.61, 0.66))
+	mats.ground = _mat("ground", 0.3, Color(0.7, 0.72, 0.75))
+	mats.path = _mat("path", 0.35, Color(0.9, 0.88, 0.85))
+	mats.wood = _mat("wood", 0.55)
+	mats.bark = _mat("bark", 0.9, Color(0.6, 0.55, 0.52))
 
 func _flat(c: Color, glow: float = 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -289,11 +247,30 @@ func _sphere(r: float, sides: int = 16) -> SphereMesh:
 # ---------- DUNIA ----------
 func _build_world() -> void:
 	env = Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.045, 0.035, 0.07)
+	var sky_shader := Shader.new()
+	sky_shader.code = """shader_type sky;
+float h(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+void sky() {
+	float up = clamp(EYEDIR.y, 0.0, 1.0);
+	vec3 col = mix(vec3(0.075, 0.085, 0.13), vec3(0.006, 0.01, 0.03), pow(up, 0.45));
+	vec3 cell = floor(EYEDIR * 220.0);
+	float star = step(0.9965, h(cell)) * smoothstep(0.5, 0.0, length(fract(EYEDIR * 220.0) - 0.5));
+	COLOR = col + vec3(star * (0.3 + 0.7 * h(cell + 3.0))) * smoothstep(0.02, 0.2, up);
+}"""
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = sky_shader
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_32
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.07
+	env.adjustment_saturation = 0.92
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.45, 0.5, 0.7)
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.glow_enabled = true
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.13, 0.12, 0.15)
@@ -463,11 +440,11 @@ func _strip(x0: Callable, x1: Callable, lift: float, mat: Material, cols: int) -
 
 func _build_outside() -> void:
 	_strip(func(_z): return -40.0, func(_z): return 180.0, 0.0, mats.ground, 11)
-	_strip(func(z): return path_x(z) - 2.2, func(z): return path_x(z) + 2.2, 0.06, mats.floor, 2)
+	_strip(func(z): return path_x(z) - 2.2, func(z): return path_x(z) + 2.2, 0.06, mats.path, 2)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 21
 	var trees := [_tree_mesh(3), _tree_mesh(8), _tree_mesh(15)]
-	var bark := _flat(Color(0.075, 0.055, 0.05))
+	var bark: Material = mats.bark
 	for i in 620:
 		var z := rng.randf_range(172, 428)
 		var x := rng.randf_range(-30, 170)
@@ -476,16 +453,7 @@ func _build_outside() -> void:
 		var k := rng.randf_range(0.8, 1.7)
 		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * k)
 		_batch(trees[i % 3], bark, Vector3(x, ground_y(z), z), b, 90.0)
-	var blade := _shared("blade", _cyl(0.0, 0.07, 0.6, 3))
-	var dry := _flat(Color(0.2, 0.17, 0.09))
-	var rock := _shared("rock", _sphere(0.4, 6))
-	for i in 1100:
-		var z := rng.randf_range(166, 415)
-		var x := path_x(z) + rng.randf_range(2.6, 17.0) * (1 if rng.randf() < 0.5 else -1)
-		var b := Basis.from_euler(Vector3(rng.randf_range(-0.4, 0.4), rng.randf() * TAU, rng.randf_range(-0.4, 0.4)))
-		_batch(blade, dry, Vector3(x, ground_y(z) + 0.2, z), b.scaled(Vector3.ONE * rng.randf_range(0.6, 1.6)), 32.0)
-		if i % 12 == 0:
-			_batch(rock, mats.wall, Vector3(x, ground_y(z) + 0.1, z), b.scaled(Vector3(1.2, 0.7, 1.0)), 55.0)
+	_forest_models()
 	# kuburan, tiang gantungan, gagak
 	for i in 70:
 		var z := rng.randf_range(175, 375)
@@ -499,7 +467,8 @@ func _build_outside() -> void:
 	while z < 390.0:
 		var p := Vector3(path_x(z) + 3.0 * side, ground_y(z), z)
 		_mesh(self, _cyl(0.07, 0.1, 2.0), mats.wood, p + Vector3(0, 1.0, 0))
-		_mesh(self, _box(Vector3(0.3, 0.4, 0.3)), _flat(Color(1.0, 0.65, 0.2), 3.0), p + Vector3(0, 2.2, 0))
+		_model("Lantern_01", p + Vector3(0, 2.0, 0), 1.8, 0.0, 70.0)
+		_mesh(self, _sphere(0.05, 6), _mat_cached("glowdot", Color(1.0, 0.65, 0.2), 6.0), p + Vector3(0, 2.25, 0))
 		var l := OmniLight3D.new()
 		l.light_color = Color(1.0, 0.65, 0.3)
 		l.light_energy = 1.6
@@ -536,6 +505,164 @@ func _build_outside() -> void:
 	_mesh(self, _box(Vector3(12.0, 3.0, 2.0)), stone, Vector3(68, HEIGHT + 1.5, GATE_Z))
 	_mesh(self, _box(Vector3(34.0, 16.0, 16.0)), stone, Vector3(68, HEIGHT + 8.3, 46))
 	_build_moon()
+
+# ---------- MODEL 3D ----------
+func _model(name: String, pos: Vector3, size: float, turn: float = 0.0, far: float = 40.0, parent: Node = null) -> Node3D:
+	var key := "scene_" + name
+	if not cache.has(key):
+		cache[key] = load("res://aset/m/%s/%s_1k.gltf" % [name, name])
+	var n: Node3D = cache[key].instantiate()
+	n.position = pos
+	n.rotation.y = turn
+	n.scale = Vector3.ONE * size
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		if far > 0.0:
+			mi.visibility_range_end = far
+		if far < 30.0:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	(parent if parent else self).add_child(n)
+	return n
+
+func _ground_at(x: float, z: float) -> Vector3:
+	return Vector3(x, ground_y(z), z)
+
+func _lamp_light(pos: Vector3, color: Color, energy: float, reach: float) -> OmniLight3D:
+	var l := OmniLight3D.new()
+	l.light_color = color
+	l.light_energy = energy
+	l.omni_range = reach
+	l.position = pos
+	l.distance_fade_enabled = true
+	l.distance_fade_begin = 28.0
+	l.distance_fade_length = 8.0
+	add_child(l)
+	return l
+
+func _forest_models() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	var kinds := [["dead_tree_trunk", 10, 1.0, 1.5, 34.0], ["dead_tree_trunk_02", 9, 0.9, 1.3, 36.0], ["boulder_01", 26, 0.8, 2.4, 45.0],
+		["dry_branches_medium_01", 30, 1.0, 1.8, 24.0], ["fern_02", 130, 0.9, 1.8, 24.0]]
+	for k in kinds:
+		for i in k[1]:
+			var z := rng.randf_range(170, 405)
+			var x := path_x(z) + rng.randf_range(3.6, 14.0) * (1 if rng.randf() < 0.5 else -1)
+			_model(k[0], _ground_at(x, z), rng.randf_range(k[2], k[3]), rng.randf() * TAU, k[4])
+	for x in [59.5, 76.5]:
+		var at := _ground_at(x, 164.0)
+		_model("stone_fire_pit", at + Vector3(0, 0.2, 0), 1.1, 0.0, 120.0)
+		_flame(at + Vector3(0, 0.6, 0), 3.0)
+		_lamp_light(at + Vector3(0, 2.0, 0), Color(1.0, 0.5, 0.18), 3.5, 18.0).distance_fade_begin = 60.0
+	# perkemahan tempat terbangun
+	var camp := _ground_at(path_x(384) + 3.2, 384)
+	_model("stone_fire_pit", camp + Vector3(0, 0.1, 0), 1.2, 0.0, 60.0)
+	_flame(camp + Vector3(0, 0.35, 0), 1.6)
+	_lamp_light(camp + Vector3(0, 1.0, 0), Color(1.0, 0.55, 0.2), 2.2, 9.0)
+	_model("wooden_crate_02", camp + Vector3(1.6, 0, -1.2), 1.3, 0.6)
+	_model("wine_barrel_01", camp + Vector3(1.8, 0, 0.6), 1.1)
+	_model("dead_tree_trunk", camp + Vector3(0.2, 0.15, 2.0), 1.0, 0.2)
+	# kuburan tua tempat kunci gerbang
+	var gz := 232.0
+	var gx := path_x(gz) - 7.0
+	for row in 3:
+		for col in 3:
+			if row == 1 and col == 1:
+				continue
+			_grave(_ground_at(gx + (col - 1) * 2.0, gz + (row - 1) * 2.6), rng)
+	_lamp_light(_ground_at(gx, gz) + Vector3(0, 2.0, 0), Color(0.4, 0.9, 0.6), 1.5, 9.0)
+
+func _castle_models() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 123
+	# lampu gantung
+	for p in [Vector3(54, 0, 64), Vector3(82, 0, 64), Vector3(54, 0, 90), Vector3(82, 0, 90), Vector3(24, 0, 30), Vector3(112, 0, 30)]:
+		_model("lantern_chandelier_01", p + Vector3(0, HEIGHT, 0), 1.8, rng.randf() * TAU, 40.0)
+		_lamp_light(p + Vector3(0, HEIGHT - 1.3, 0), Color(1.0, 0.68, 0.36), 1.4, 11.0)
+	_model("Chandelier_02", Vector3(68, HEIGHT - 1.8, 14), 2.0, 0.0, 45.0)
+	_lamp_light(Vector3(68, 2.8, 14), Color(0.75, 0.55, 1.0), 1.6, 14.0)
+	# meja perjamuan
+	for x in [50.0, 86.0]:
+		for i in 3:
+			_model("WoodenTable_01", Vector3(x, 0, 71.0 + i * 3.1), 1.7, PI / 2, 40.0)
+		_solid(Vector3(x, 0, 74.1), Vector3(1.2, 1.0, 9.2))
+		for i in 4:
+			for side in [-1.0, 1.0]:
+				_model("WoodenChair_01", Vector3(x + side * 1.15, 0, 70.5 + i * 2.4), 0.65, -side * PI / 2 + rng.randf_range(-0.5, 0.5), 24.0)
+	# perisai dan pedang di dinding
+	for x in [38.2, 97.8]:
+		for z in [56.0, 80.0, 92.0]:
+			var turn := PI / 2 if x < 68.0 else -PI / 2
+			_model("kite_shield", Vector3(x, 2.7, z), 1.2, turn, 28.0)
+			for lean in [-0.7, 0.7]:
+				var sword := _model("antique_estoc", Vector3(x, 2.3, z - lean), 1.2, turn, 28.0)
+				sword.rotate_object_local(Vector3.FORWARD, lean)
+	# tong, peti, rak
+	for p in [Vector3(39.5, 0, 100), Vector3(39.6, 0, 98.8), Vector3(96.5, 0, 52), Vector3(7, 0, 89), Vector3(7, 0, 90.4), Vector3(24.5, 0, 127), Vector3(24.6, 0, 125.6), Vector3(10, 0, 65), Vector3(126, 0, 70)]:
+		_model("wine_barrel_01", p, 1.3, rng.randf() * TAU, 30.0)
+		_solid(p, Vector3(0.9, 1.1, 0.9))
+	for p in [Vector3(40.6, 0, 99.6), Vector3(95, 0, 51.5), Vector3(8.5, 0, 127), Vector3(40, 0, 51.5), Vector3(128, 0, 8)]:
+		_model("wooden_crate_02", p, 1.6, rng.randf() * TAU, 30.0)
+		_solid(p, Vector3(1.1, 0.8, 1.6))
+	for p in [[Vector3(10, 0, 6.6), 0.0], [Vector3(20, 0, 6.6), 0.0], [Vector3(34, 0, 6.6), 0.0], [Vector3(6.6, 0, 46), PI / 2], [Vector3(41.6, 0, 34), -PI / 2]]:
+		_model("wooden_bookshelf_worn", p[0], 1.6, p[1], 30.0)
+		_solid(p[0], Vector3(1.2, 2.5, 1.2))
+	# kamar Ratu
+	_model("GothicBed_01", Vector3(52, 0, 6.5), 1.7, 0.0, 45.0)
+	_solid(Vector3(52, 0, 6.5), Vector3(2.5, 1.2, 3.4))
+	_model("treasure_chest", Vector3(60, 0, 3.4), 1.5, 0.0, 30.0)
+	_model("treasure_chest", Vector3(77, 0, 3.4), 1.5, 0.0, 30.0)
+	# tungku teka-teki
+	for b in [["Timur", Vector3(92, 0, 66)], ["Barat", Vector3(46, 0, 58)], ["Utara", Vector3(68, 0, 54)], ["Selatan", Vector3(68, 0, 97)]]:
+		var p: Vector3 = b[1]
+		_model("stone_fire_pit", p + Vector3(0, 0.2, 0), 1.3, 0.0, 45.0)
+		_solid(p, Vector3(1.4, 0.6, 1.4))
+		var flame := _flame(p + Vector3(0, 0.6, 0), 2.2)
+		flame.visible = false
+		var light := _lamp_light(p + Vector3(0, 1.5, 0), Color(1.0, 0.5, 0.15), 3.0, 14.0)
+		light.visible = false
+		var marker := Node3D.new()
+		marker.position = p + Vector3(0, 0.6, 0)
+		add_child(marker)
+		var br := {"name": b[0], "flame": flame, "light": light, "pos": p, "lit": false}
+		braziers.append(br)
+		items.append({"type": "tungku", "node": marker, "brazier": br})
+
+func _light_brazier(br: Dictionary) -> void:
+	var order := ["Timur", "Barat", "Utara", "Selatan"]
+	if br.lit or queen_awake:
+		return
+	if br.name != order[lit_order]:
+		lit_order = 0
+		for b in braziers:
+			b.lit = false
+			b.flame.visible = false
+			b.light.visible = false
+		blackout = 2.5
+		_play("scream", 0.6)
+		_say(["Semua api padam. Urutannya salah.", "Catatan di meja mungkin berisi petunjuk."])
+		return
+	br.lit = true
+	br.flame.visible = true
+	br.light.visible = true
+	lit_order += 1
+	_play("pickup", 0.6 + lit_order * 0.15)
+	if lit_order == 4:
+		queen_awake = true
+		wake = 9.0
+		checkpoint = Vector3(68, 0, 92)
+		_spawn_item("kunci", Vector2i(9, 4))
+		_play("creak", 0.4)
+		_play("scream", 0.7)
+		_say(["Lantai bergetar. Sesuatu terbangun di dalam kastil.", "Suara perempuan: \"Siapa... yang menyalakan apiku?\"", "Kunci penjara ada di perpustakaan. Sembunyilah di lemari kalau dia datang."])
+
+func _say(lines: Array) -> void:
+	talk = lines.duplicate()
+	talk_time = 0.0
+
+func _once(key: String, lines: Array) -> void:
+	if not flags.has(key):
+		flags[key] = true
+		_say(lines)
 
 # ---------- HIASAN ----------
 func _shared(key: String, mesh: Mesh) -> Mesh:
@@ -651,6 +778,7 @@ func _build_props() -> void:
 	web.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 99
+	_castle_models()
 	# karpet merah menuju Ratu
 	var z := 33.0
 	while z < 110.0:
@@ -658,33 +786,6 @@ func _build_props() -> void:
 		for x in [-1.5, 1.5]:
 			_box_part(Vector3(0.1, 0.04, 4.0), gold, Vector3(68 + x, 0.025, z + 2.0))
 		z += 4.0
-	# aula: meja perjamuan, kursi, lilin
-	for x in [46.0, 90.0]:
-		_box_part(Vector3(2.0, 0.16, 11.0), mats.wood, Vector3(x, 1.0, 76))
-		_solid(Vector3(x, 0, 76), Vector3(2.0, 1.1, 11.0))
-		for i in 6:
-			var zz := 71.5 + i * 1.8
-			_box_part(Vector3(1.6, 0.9, 0.15), mats.wood, Vector3(x, 0.47, zz))
-			_box_part(Vector3(0.07, 0.3, 0.07), bone, Vector3(x, 1.22, zz + 0.5))
-			_part("flame", _sphere(0.05, 5), candle, Vector3(x, 1.43, zz + 0.5))
-			_part("plate", _cyl(0.22, 0.2, 0.04, 8), steel, Vector3(x + rng.randf_range(-0.6, 0.6), 1.1, zz))
-			for side in [-1.4, 1.4]:
-				var turn := Vector3(0, rng.randf_range(-0.6, 0.6), 0)
-				_box_part(Vector3(0.6, 0.1, 0.6), mats.wood, Vector3(x + side, 0.55, zz), turn)
-				_box_part(Vector3(0.1, 1.2, 0.6), mats.wood, Vector3(x + side * 1.18, 0.6, zz), turn)
-	# baju zirah di dinding aula
-	for x in [38.8, 97.2]:
-		for zz in [54.0, 82.0, 92.0, 99.0]:
-			var p := Vector3(x, 0, zz)
-			_box_part(Vector3(0.8, 0.25, 0.8), mats.floor, p + Vector3(0, 0.12, 0))
-			_part("leg", _cyl(0.13, 0.11, 0.8, 8), steel, p + Vector3(0, 0.65, -0.16))
-			_part("leg", _cyl(0.13, 0.11, 0.8, 8), steel, p + Vector3(0, 0.65, 0.16))
-			_part("torso", _cyl(0.34, 0.24, 0.75, 8), steel, p + Vector3(0, 1.42, 0))
-			_part("helm", _sphere(0.21, 8), steel, p + Vector3(0, 2.0, 0))
-			_box_part(Vector3(0.45, 0.05, 0.05), black, p + Vector3(0, 2.03, 0), Vector3(0, PI / 2, 0))
-			_part("spear", _cyl(0.03, 0.03, 2.8, 5), mats.wood, p + Vector3(0, 1.4, 0.55))
-			_part("tip", _cyl(0.0, 0.08, 0.35, 6), steel, p + Vector3(0, 2.95, 0.55))
-			_solid(p, Vector3(0.8, 2.2, 0.8))
 	# spanduk robek dan lukisan
 	for x in [38.1, 97.9]:
 		for zz in [58.0, 86.0, 96.0]:
@@ -773,11 +874,12 @@ func _wind_sound() -> AudioStreamWAV:
 # ---------- GRAFIS ----------
 func _apply_quality() -> void:
 	var vp := get_viewport()
-	vp.scaling_3d_scale = [0.55, 0.7, 1.0][quality]
+	vp.scaling_3d_scale = [0.6, 0.8, 1.0][quality]
 	vp.msaa_3d = Viewport.MSAA_2X if quality == 2 else Viewport.MSAA_DISABLED
+	vp.mesh_lod_threshold = [6.0, 3.0, 1.0][quality]
 	Engine.max_fps = 60
 	moon_light.shadow_enabled = quality == 2
-	lamp.shadow_enabled = quality == 2
+	lamp.shadow_enabled = quality > 0
 	env.glow_enabled = quality > 0
 
 func _quality_name() -> String:
@@ -911,9 +1013,6 @@ func _build_ruins() -> void:
 			continue
 		var h := snappedf(rng.randf_range(0.4, 2.4), 0.4)
 		_box_part(Vector3(1.6, h, 1.2), mats.wall, Vector3(x, HEIGHT + h / 2, z), Vector3(0, 0, rng.randf_range(-0.15, 0.15)), 200.0)
-	# daun pintu gerbang yang rusak
-	_box_part(Vector3(3.0, 4.6, 0.25), mats.wood, Vector3(63.2, 2.2, 161.6), Vector3(0, 0.9, -0.09), 90.0)
-	_box_part(Vector3(3.0, 0.25, 4.6), mats.wood, Vector3(74.0, 0.2, 155.0), Vector3(0.04, 0.5, 0), 90.0)
 
 func _build_extras() -> void:
 	var iron := _mat_cached("iron", Color(0.17, 0.17, 0.19))
@@ -924,19 +1023,14 @@ func _build_extras() -> void:
 		n.position = e[0]
 		n.rotation.y = e[1]
 		add_child(n)
-		_mesh(n, _box(Vector3(1.5, 2.6, 0.9)), mats.wood, Vector3(0, 1.3, 0))
-		_mesh(n, _box(Vector3(1.65, 0.18, 1.05)), mats.wood, Vector3(0, 2.69, 0))
-		_mesh(n, _box(Vector3(0.03, 2.3, 0.02)), iron, Vector3(0, 1.3, 0.46))
-		for x in [-0.4, 0.4]:
-			for i in 4:
-				_mesh(n, _box(Vector3(0.45, 0.04, 0.02)), iron, Vector3(x, 1.95 - i * 0.11, 0.46))
+		_model("GothicCabinet_01", Vector3.ZERO, 1.15, 0.0, 45.0, n)
 		lockers.append({"node": n, "front": n.position + n.basis.z * 1.3, "yaw": e[1] + PI})
 	# catatan tua
 	var paper := _flat(Color(0.85, 0.76, 0.55), 0.8)
-	var spots := [Vector3(68, 0.9, 182), Vector3(46, 1.2, 75), Vector3(16, 0.9, 44), Vector3(110, 0.9, 16), Vector3(16, 0.9, 118)]
+	var spots := [Vector3(68, 0.9, 182), Vector3(50, 1.25, 74), Vector3(16, 0.9, 44), Vector3(110, 0.9, 16), Vector3(16, 0.9, 118)]
 	var texts := [
 		"\"Siapa pun yang membaca ini, pulanglah. Kastil itu sudah mati sejak matahari padam.\"",
-		"\"Perjamuan terakhir. Ratu tertawa untuk terakhir kalinya. Kesatrianya berdiri di sisinya.\"",
+		"\"Nyalakan api seperti langit: matahari terbit di Timur lalu tenggelam di Barat. Bulan datang dari Utara lalu pergi ke Selatan.\"",
 		"\"Ratu memintaku mencari cara menghentikan kematian. Satu-satunya cara: menghentikan waktu. Menyegel matahari.\"",
 		"\"Dia bukan lagi Ratu kami. Tiga segel itu kami sebar agar tak seorang pun tergoda membukanya sendirian.\"",
 		"\"Untuk kesatriaku: kalau kau lupa segalanya, ingatlah ini. Aku tidak marah. Aku hanya lelah. Bangunkan pagi untukku.\""]
@@ -1066,7 +1160,7 @@ func _atmosphere(delta: float) -> void:
 	if not playing:
 		return
 	step_dist += player.velocity.length() * delta
-	if step_dist > (2.4 if running else 1.8):
+	if step_dist > (2.1 if running else 1.5):
 		step_dist = 0.0
 		_play("step", randf_range(0.8, 1.15))
 	blackout = maxf(0.0, blackout - delta)
@@ -1088,7 +1182,7 @@ func _atmosphere(delta: float) -> void:
 		if drip <= 0.0:
 			drip = randf_range(2.0, 7.0)
 			_play("drip", randf_range(0.7, 1.4))
-		if not chasing and hidden_in == null and wake <= 0.0:
+		if not chasing and hidden_in == null and wake <= 0.0 and not ritual_on:
 			scare_time -= delta
 			if scare_time <= 0.0:
 				scare_time = randf_range(25.0, 45.0)
@@ -1121,47 +1215,52 @@ func _toggle_hide() -> void:
 
 # ---------- ITEM & PINTU ----------
 func _build_items() -> void:
-	var list := [["segel", 2, 8], ["segel", 31, 8], ["segel", 3, 30], ["kunci", 9, 4],
-		["ramuan", 23, 24], ["ramuan", 30, 3], ["ramuan", 5, 31],
-		["minyak", 11, 14], ["minyak", 29, 17], ["minyak", 5, 16], ["minyak", 20, 32]]
-	var colors := {"segel": Color(1.0, 0.75, 0.2), "kunci": Color(0.8, 0.85, 0.9), "ramuan": Color(0.9, 0.08, 0.1), "minyak": Color(1.0, 0.45, 0.05)}
-	for e in list:
-		var n := Node3D.new()
-		n.position = world_pos(Vector2i(e[1], e[2])) + Vector3(0, 0.9, 0)
-		add_child(n)
-		var m := _flat(colors[e[0]], 2.0)
-		if e[0] == "segel":
-			var ring := TorusMesh.new()
-			ring.inner_radius = 0.2
-			ring.outer_radius = 0.35
-			_mesh(n, ring, m, Vector3.ZERO).rotation.x = PI / 2
-		elif e[0] == "kunci":
-			_mesh(n, _box(Vector3(0.08, 0.45, 0.08)), m, Vector3.ZERO)
-			_mesh(n, _box(Vector3(0.25, 0.08, 0.08)), m, Vector3(0.1, -0.18, 0))
-			_mesh(n, _sphere(0.13), m, Vector3(0, 0.28, 0))
-		else:
-			_mesh(n, _sphere(0.17), m, Vector3.ZERO)
-			_mesh(n, _cyl(0.05, 0.05, 0.18), m, Vector3(0, 0.22, 0))
-		var l := OmniLight3D.new()
-		l.light_color = colors[e[0]]
-		l.omni_range = 4.0
-		n.add_child(l)
-		items.append({"type": e[0], "node": n})
-	# pintu penjara terkunci
+	for e in [["segel", 2, 8], ["segel", 31, 8], ["segel", 3, 30],
+			["ramuan", 23, 24], ["ramuan", 30, 3], ["ramuan", 5, 31],
+			["minyak", 11, 14], ["minyak", 29, 17], ["minyak", 5, 16], ["minyak", 20, 32]]:
+		_spawn_item(e[0], Vector2i(e[1], e[2]))
+	_spawn_at("lentera", _ground_at(path_x(384) + 2.0, 383) + Vector3(0, 0.6, 0))
+	_spawn_at("gerbang", _ground_at(path_x(232) - 7.0, 232) + Vector3(0, 0.9, 0))
+	# pintu penjara dan gerbang luar
 	cell_door = _door(Vector3(18.0, 0, 80.0), 8.0)
+	_model("large_iron_gate", Vector3.ZERO, 1.0, 0.0, 45.0, cell_door).scale = Vector3(2.7, 1.7, 1.7)
+	gate_body = _door(Vector3(68, 0, GATE_Z), 12.0)
+	for x in [-2.95, 2.95]:
+		_model("large_iron_gate", Vector3(x, 0, 0), 2.0, 0.0, 120.0, gate_body)
+
+func _spawn_item(type: String, c: Vector2i) -> void:
+	_spawn_at(type, world_pos(c) + Vector3(0, 0.9, 0))
+
+func _spawn_at(type: String, pos: Vector3) -> void:
+	var colors := {"segel": Color(1.0, 0.75, 0.2), "kunci": Color(0.8, 0.85, 0.9), "gerbang": Color(0.5, 1.0, 0.7), "ramuan": Color(0.9, 0.08, 0.1), "minyak": Color(1.0, 0.45, 0.05), "lentera": Color(1.0, 0.7, 0.35)}
+	var n := Node3D.new()
+	n.position = pos
+	add_child(n)
+	var m := _flat(colors[type], 2.0)
+	if type == "lentera":
+		_model("Lantern_01", Vector3(0, -0.4, 0), 1.6, 0.0, 60.0, n)
+	elif type == "segel":
+		_mesh(n, _torus(0.2, 0.35), m, Vector3.ZERO).rotation.x = PI / 2
+	elif type == "kunci" or type == "gerbang":
+		_mesh(n, _box(Vector3(0.08, 0.45, 0.08)), m, Vector3.ZERO)
+		_mesh(n, _box(Vector3(0.25, 0.08, 0.08)), m, Vector3(0.1, -0.18, 0))
+		_mesh(n, _sphere(0.13), m, Vector3(0, 0.28, 0))
+	else:
+		_mesh(n, _sphere(0.17), m, Vector3.ZERO)
+		_mesh(n, _cyl(0.05, 0.05, 0.18), m, Vector3(0, 0.22, 0))
+	var l := OmniLight3D.new()
+	l.light_color = colors[type]
+	l.omni_range = 4.0
+	n.add_child(l)
+	items.append({"type": type, "node": n})
 
 func _door(pos: Vector3, width: float) -> StaticBody3D:
 	var d := StaticBody3D.new()
 	d.position = pos
 	add_child(d)
-	var size := Vector3(width, HEIGHT, 0.4)
-	_mesh(d, _box(size), mats.wood, Vector3(0, HEIGHT / 2, 0))
-	var iron := _flat(Color(0.12, 0.12, 0.13))
-	for h in [1.0, 2.5, 4.0]:
-		_mesh(d, _box(Vector3(width, 0.18, 0.5)), iron, Vector3(0, h, 0))
 	var cs := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
-	shape.size = size
+	shape.size = Vector3(width, HEIGHT, 0.5)
 	cs.shape = shape
 	cs.position.y = HEIGHT / 2
 	d.add_child(cs)
@@ -1186,18 +1285,11 @@ func _build_player() -> void:
 	lantern = Node3D.new()
 	lantern.position = Vector3(0.42, -0.34, -0.7)
 	cam.add_child(lantern)
-	lantern.scale = Vector3.ONE * 0.65
-	var iron := _flat(Color(0.16, 0.12, 0.07))
-	var parts := [_mesh(lantern, _box(Vector3(0.16, 0.025, 0.16)), iron, Vector3(0, -0.11, 0)),
-		_mesh(lantern, _cyl(0.02, 0.12, 0.08), iron, Vector3(0, 0.13, 0)),
-		_mesh(lantern, _cyl(0.012, 0.012, 0.2), iron, Vector3(0, 0.26, 0)),
-		_mesh(lantern, _box(Vector3(0.13, 0.19, 0.13)), _flat(Color(1.0, 0.7, 0.3, 0.22), 0.8), Vector3.ZERO)]
-	for x in [-0.07, 0.07]:
-		for z in [-0.07, 0.07]:
-			parts.append(_mesh(lantern, _box(Vector3(0.014, 0.21, 0.014)), iron, Vector3(x, 0, z)))
-	for part in parts:
-		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_flame(Vector3(0, -0.04, 0), 0.35, lantern).local_coords = true
+	lantern.scale = Vector3.ONE * 0.85
+	var held := _model("Lantern_01", Vector3(0, -0.2, 0), 1.35, 0.0, 0.0, lantern)
+	for mi in held.find_children("*", "MeshInstance3D", true, false):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_flame(Vector3(0, -0.07, 0), 0.3, lantern).local_coords = true
 	lamp = OmniLight3D.new()
 	lamp.light_color = Color(1.0, 0.72, 0.42)
 	lamp.omni_range = 16.0
@@ -1212,8 +1304,7 @@ func _build_player() -> void:
 	player.add_child(wind)
 	add_child(player)
 	player.position = Vector3(path_x(SPAWN_Z), ground_y(SPAWN_Z), SPAWN_Z)
-	if from_gate:
-		player.position = Vector3(68, ground_y(166.0), 166)
+	checkpoint = player.position
 
 func _build_ghost() -> void:
 	ghost = Node3D.new()
@@ -1254,9 +1345,9 @@ func _load_model() -> void:
 		model.position = Vector3(box.get_center().x * k, -box.position.y * k, box.get_center().z * k)
 
 func _build_queen() -> void:
-	var dress := _flat(Color(0.1, 0.14, 0.34), 0.25)
-	var trim := _flat(Color(0.75, 0.6, 0.28), 0.5)
-	var skin := _flat(Color(0.82, 0.78, 0.76), 0.22)
+	var dress := _flat(Color(0.09, 0.11, 0.19, 0.88), 0.35)
+	var trim := _flat(Color(0.42, 0.35, 0.18), 0.3)
+	var skin := _flat(Color(0.56, 0.62, 0.66), 0.18)
 	var hair := _flat(Color(0.03, 0.025, 0.03))
 	var veil := _flat(Color(0.75, 0.82, 1.0, 0.22), 0.3)
 	veil.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -1320,8 +1411,8 @@ func _breath_sound() -> AudioStreamWAV:
 
 # ---------- MENU & HUD ----------
 func _apply_brightness() -> void:
-	env.ambient_light_energy = 0.75 * bright
-	env.tonemap_exposure = 0.7 + 0.45 * bright
+	env.ambient_light_energy = 0.8 * bright
+	env.tonemap_exposure = 0.8 + 0.5 * bright
 
 func _slider(box: VBoxContainer) -> void:
 	var l := Label.new()
@@ -1383,17 +1474,9 @@ func _screen(title: String, text: String, buttons: Array, slider: bool = false) 
 		box.add_child(q)
 
 func _show_menu() -> void:
-	var buttons := [["Mulai", func():
-			if from_gate:
-				from_gate = false
-				get_tree().reload_current_scene()
-			else:
-				_intro(0)],
+	_screen("KASTIL MATAHARI PADAM", "Horor dark fantasy", [["Mulai", func(): _intro(0)],
 		["Cara Main", _show_help],
-		["Keluar", func(): get_tree().quit()]]
-	if from_gate:
-		buttons.push_front(["Lanjut dari Gerbang", _start])
-	_screen("KASTIL MATAHARI PADAM", "Horor dark fantasy", buttons, true)
+		["Keluar", func(): get_tree().quit()]], true)
 
 func _show_help() -> void:
 	_screen("Cara Main", "Geser kiri layar untuk jalan, kanan untuk melihat.\nLemari = tempat sembunyi. Tahan ANGKAT untuk memperlambat sang Ratu (boros minyak).\nAMBIL untuk mengambil barang, ketuk slot untuk memakai ramuan atau minyak.\nIkuti panah emas menuju misi. Lilin biru = ruang aman.", [["Kembali", _show_menu]])
@@ -1493,6 +1576,12 @@ func _draw_hud() -> void:
 		_text(Vector2(0, 205), hint, 30, Color.WHITE, s.x, HORIZONTAL_ALIGNMENT_CENTER)
 	if chasing:
 		_text(Vector2(0, 250), "DIA MELIHATMU!", 36, Color(1, 0.3, 0.3), s.x, HORIZONTAL_ALIGNMENT_CENTER)
+	if talk_now != "":
+		hud.draw_rect(Rect2(s.x * 0.18, s.y - 200, s.x * 0.64, 62), Color(0, 0, 0, 0.55))
+		_text(Vector2(s.x * 0.18, s.y - 160), talk_now, 27, Color(0.95, 0.9, 0.8), s.x * 0.64, HORIZONTAL_ALIGNMENT_CENTER)
+	if ritual_on:
+		hud.draw_rect(Rect2(s.x / 2 - 250, 270, 500, 22), Color(0, 0, 0, 0.6))
+		hud.draw_rect(Rect2(s.x / 2 - 248, 272, 496 * minf(1.0, ritual / RITUAL_TIME), 18), Color(1.0, 0.8, 0.3))
 	var names := ["ramuan", "minyak", "segel", "kunci"]
 	for i in 4:
 		var r := _slot(i)
@@ -1512,26 +1601,42 @@ func _draw_hud() -> void:
 		hud.draw_circle(move_origin + move_vec * 100, 40, Color(1, 1, 1, 0.3))
 
 func _mission() -> Array:
+	if not has_lantern:
+		return ["Ambil lentera di dekat api unggun", _item_pos("lentera")]
+	if not has_gate_key and not gate_open:
+		return ["Cari kunci gerbang di kuburan tua (cahaya hijau)", _item_pos("gerbang")]
+	if not gate_open:
+		return ["Buka gerbang kastil", Vector3(68, 0, GATE_Z)]
 	if not inside_castle:
-		if player.position.z > GATE_Z + 6.0:
-			return ["Ikuti jalan setapak ke kastil di atas bukit", Vector3(68, 0, GATE_Z)]
 		return ["Masuk ke aula utama", world_pos(Vector2i(17, 24))]
-	var seals_left := []
-	for it in items:
-		if it.type == "segel":
-			seals_left.append(it.node.position)
+	if not queen_awake:
+		if not flags.has("hint") and note_count == 0:
+			return ["Cari petunjuk di meja perjamuan", Vector3(50, 0, 74)]
+		for b in braziers:
+			if b.name == ["Timur", "Barat", "Utara", "Selatan"][lit_order]:
+				return ["Nyalakan 4 tungku sesuai petunjuk (%d/4)" % lit_order, Vector3(68, 0, 76)]
 	if inv.kunci == 0 and not cell_open:
 		return ["Cari kunci penjara di perpustakaan", world_pos(Vector2i(9, 4))]
-	if seals_left.size() > 0:
-		var best: Vector3 = seals_left[0]
-		for p in seals_left:
-			if p.distance_to(player.position) < best.distance_to(player.position):
-				best = p
+	var best := Vector3.ZERO
+	for it in items:
+		if it.type == "segel" and (best == Vector3.ZERO or it.node.position.distance_to(player.position) < best.distance_to(player.position)):
+			best = it.node.position
+	if best != Vector3.ZERO:
 		return ["Kumpulkan segel (%d/3)" % inv.segel, best]
+	if ritual_on:
+		return ["Bertahan di dekat altar!", world_pos(exit_cell)]
 	return ["Bawa segel ke altar di kamar Ratu", world_pos(exit_cell)]
+
+func _item_pos(type: String) -> Vector3:
+	for it in items:
+		if it.type == type:
+			return it.node.position
+	return Vector3.ZERO
 
 func _waypoint(target: Vector3) -> Vector3:
 	if player.position.z > GATE_Z - 4.0:
+		if Vector2(target.x - player.position.x, target.z - player.position.z).length() < 30.0:
+			return target
 		var z := player.position.z - 14.0
 		return Vector3(path_x(z), 0, z) if z > GATE_Z else Vector3(68, 0, GATE_Z - 20.0)
 	var p := guide.get_id_path(cell_of(player.position), cell_of(target))
@@ -1597,19 +1702,58 @@ func _use(i: int) -> void:
 func _take() -> void:
 	if near_item == null:
 		return
-	_play("pickup")
-	if near_item.type == "catatan":
-		var note = near_item
-		items.erase(note)
-		note.node.queue_free()
-		near_item = null
-		note_count += 1
-		_read.call_deferred(note)
+	var it = near_item
+	if it.type == "tungku":
+		_light_brazier(it.brazier)
 		return
-	inv[near_item.type] += 1
-	near_item.node.queue_free()
-	items.erase(near_item)
+	_play("pickup")
+	items.erase(it)
+	it.node.queue_free()
 	near_item = null
+	match it.type:
+		"catatan":
+			note_count += 1
+			_read.call_deferred(it)
+		"lentera":
+			has_lantern = true
+			_say(["Lentera ini... ukirannya namamu. Kamu tidak bisa membacanya lagi.", "Kastil ada di atas bukit. Gerbangnya terkunci sejak seratus tahun lalu.", "Penjaga kubur menyimpan kuncinya. Cari cahaya hijau di sisi jalan."])
+		"gerbang":
+			has_gate_key = true
+			_play("creak", 0.5)
+			_say(["Kunci gerbang. Dingin seperti tulang.", "Di nisan tertulis: \"Di sini terbaring penjaga yang menunggu kesatrianya pulang.\""])
+		"segel":
+			inv.segel += 1
+			oil = minf(100.0, oil + 35.0)
+			blackout = 3.0
+			_play("scream", 0.8)
+			var memory := [["Ingatan: kamu berlutut. Ratu menaruh pedang di bahumu.", "\"Berjanjilah kau akan melindungiku.\""],
+				["Ingatan: Ratu terbaring sakit. Kamu menggenggam tangannya.", "\"Hentikan pagi, kesatriaku. Aku takut mati.\""],
+				["Ingatan: kamulah yang menyegel matahari.", "Seratus tahun dia terjaga dalam gelap karena janjimu.", "Bawa ketiga segel ke altar di utara. Akhiri ini."]]
+			_say(memory[inv.segel - 1])
+		_:
+			inv[it.type] += 1
+
+func _down() -> void:
+	playing = false
+	ritual_on = false
+	ritual = 0.0
+	hud.visible = false
+	move_id = -1
+	look_id = -1
+	run_id = -1
+	raise_id = -1
+	move_vec = Vector2.ZERO
+	running = false
+	raising = false
+	_screen("KAMU TUMBANG", "Ratu memelukmu dalam gelap. Kemajuanmu tersimpan.", [["Bangkit Lagi", func():
+		player.position = checkpoint
+		player.velocity = Vector3.ZERO
+		hp = 100.0
+		oil = maxf(oil, 50.0)
+		stun = 5.0
+		ghost.position = world_pos(Vector2i(17, 9))
+		path = PackedVector2Array()
+		_resume()]])
 
 func _read(note: Dictionary) -> void:
 	_pause()
@@ -1627,7 +1771,7 @@ func _physics_process(delta: float) -> void:
 	hurt = maxf(0.0, hurt - delta)
 	_move(delta)
 	_goals(delta)
-	if inside_castle:
+	if queen_awake:
 		_ghost_ai(delta)
 	hud.queue_redraw()
 
@@ -1657,15 +1801,15 @@ func _move(delta: float) -> void:
 		lamp.light_energy = lerpf(lamp.light_energy, 0.25, 0.2)
 		lantern.visible = false
 		return
-	lantern.visible = true
+	lantern.visible = has_lantern
 	player.rotation.y = lerp_angle(player.rotation.y, yaw, minf(1.0, delta * 18.0))
 	cam.rotation.x = lerpf(cam.rotation.x, pitch, minf(1.0, delta * 18.0))
 	var dir := Basis(Vector3.UP, player.rotation.y) * Vector3(move_vec.x, 0, move_vec.y)
-	var target := dir * (6.8 if running else 4.0)
+	var target := dir * (5.6 if running else 3.0)
 	player.velocity = player.velocity.lerp(target, minf(1.0, delta * 8.0))
 	player.move_and_slide()
 	var z := player.position.z
-	if z > GATE_Z + 2.0:
+	if z > GATE_Z - 1.0:
 		player.position.x = clampf(player.position.x, path_x(z) - 9.0, path_x(z) + 9.0)
 		player.position.z = minf(z, 405.0)
 	player.position.y = ground_y(player.position.z)
@@ -1677,7 +1821,10 @@ func _move(delta: float) -> void:
 	rest += Vector3(cos(step * 0.5) * 0.02, sin(step) * 0.015, 0) * minf(speed / 4.0, 1.0)
 	lantern.position = lantern.position.lerp(rest, minf(1.0, delta * 9.0))
 	lantern.rotation.z = sin(step * 0.5) * 0.07 * minf(speed / 4.0, 1.0)
-	oil = maxf(0.0, oil - delta * (100.0 / 240.0) * (3.0 if raising else 1.0))
+	oil = maxf(0.0, oil - delta * (100.0 / 420.0) * (1.0 if has_lantern else 0.0) * (3.0 if raising else 1.0))
+	if not has_lantern:
+		lamp.light_energy = 0.35
+		return
 	var power := 2.2 if oil > 0.0 else 0.45
 	if raising and oil > 0.0:
 		power = 3.8
@@ -1720,6 +1867,9 @@ func _ghost_ai(delta: float) -> void:
 		if safe or not inside or lost > GIVE_UP:
 			chasing = false
 			patrol = home
+	if ritual_on:
+		chasing = true
+		lost = 0.0
 	if hidden_in != null and chasing and lost > 2.0:
 		chasing = false
 		patrol = home
@@ -1740,7 +1890,9 @@ func _ghost_ai(delta: float) -> void:
 		path = astar.get_point_path(gc, goal)
 		if path.size() > 1:
 			path.remove_at(0)
-	var speed := 4.6 if chasing else 1.7
+	var speed := 4.2 if chasing else 1.7
+	if ritual_on:
+		speed = 2.6
 	var lit := raising and oil > 0.0 and dist < 14.0 and (-cam.global_basis.z).dot((ghost.position + Vector3(0, 1.6, 0) - cam.global_position).normalized()) > 0.9
 	if lit:
 		speed *= 0.45
@@ -1769,43 +1921,66 @@ func _ghost_ai(delta: float) -> void:
 		patrol = home
 		if hp <= 0.0:
 			hp = 0.0
-			from_gate = true
-			_end("KAMU TUMBANG", "Ratu memelukmu dalam gelap.")
+			_down()
 
 func _goals(delta: float) -> void:
 	msg_time -= delta
 	near_item = null
 	near_locker = null
 	hint = ""
+	talk_time -= delta
+	if talk_time <= 0.0:
+		talk_now = "" if talk.is_empty() else talk.pop_front()
+		talk_time = 4.2
 	if hidden_in != null:
 		hint = "Tahan napas..."
 		return
 	for lk in lockers:
 		if Vector2(lk.front.x - player.position.x, lk.front.z - player.position.z).length() < 1.8:
 			near_locker = lk
+			hint = "Lemari: tekan SEMBUNYI"
+	var best := 2.4
 	for it in items:
-		it.node.rotation.y += delta * 2.0
-		if Vector2(it.node.position.x - player.position.x, it.node.position.z - player.position.z).length() < 2.0:
+		if it.type == "tungku":
+			if it.brazier.lit or queen_awake:
+				continue
+		else:
+			it.node.rotation.y += delta * 1.5
+		var d := Vector2(it.node.position.x - player.position.x, it.node.position.z - player.position.z).length()
+		if d < best:
+			best = d
 			near_item = it
-			hint = "Tekan AMBIL: " + it.type
-	if near_locker != null and near_item == null:
-		hint = "Lemari: tekan SEMBUNYI"
+			hint = "Tekan AMBIL untuk menyalakan tungku " + it.brazier.name if it.type == "tungku" else "Tekan AMBIL"
+	var z := player.position.z
 	if not inside_castle:
-		var z := player.position.z
-		if z > 340.0:
-			hint = "Geser kiri untuk jalan. Ikuti panah emas."
-		elif z > 230.0 and z < 270.0:
-			hint = "Kastil itu... rasanya kamu pernah tinggal di sana."
-		elif z < 185.0 and z > GATE_Z:
-			hint = "Gerbangnya terbuka. Seolah menunggumu."
+		if not has_lantern:
+			_once("start", ["Gelap. Kepalamu berat. Siapa kamu?", "Ada api unggun... dan sebuah lentera."])
+		if has_lantern and z < 300.0:
+			_once("mid", ["Kamu mengenali jalan ini. Dulu penuh bunga."])
+		if has_lantern and z < 272.0:
+			_once("apparition", ["Di depan sana... seorang perempuan bermahkota.", "\"Kau terlambat,\" bisiknya."])
+			if not flags.has("shown"):
+				flags.shown = true
+				_scare.call_deferred()
+		if not gate_open and z < GATE_Z + 6.0:
+			if has_gate_key:
+				gate_open = true
+				gate_body.queue_free()
+				_play("creak", 0.45)
+				_say(["Gerbang terbuka sendiri sebelum kuncinya berputar."])
+			else:
+				hint = "Terkunci. Kuncinya ada di kuburan tua."
 		if z < 98.0:
 			inside_castle = true
 			door_body = _door(Vector3(68, 0, 112), 12.0)
-			wake = 8.0
+			_model("large_castle_door", Vector3.ZERO, 1.7, 0.0, 60.0, door_body)
+			for x in [-3.85, 3.85]:
+				_mesh(door_body, _box(Vector3(4.3, HEIGHT, 0.6)), mats.wall, Vector3(x, HEIGHT / 2, 0))
+			checkpoint = Vector3(68, 0, 92)
 			_play("creak", 0.55)
-			msg_time = 6.0
-	elif msg_time > 0.0:
-		hint = "Pintu tertutup di belakangmu..."
+			_say(["Pintu tertutup di belakangmu.", "Aula perjamuan. Empat tungku dingin.", "Seseorang meninggalkan catatan di meja sebelah barat."])
+	if inside_castle and note_count > 0:
+		flags.hint = true
 	if not cell_open and player.position.distance_to(cell_door.position) < 5.0:
 		if inv.kunci > 0:
 			inv.kunci -= 1
@@ -1814,9 +1989,21 @@ func _goals(delta: float) -> void:
 			_play("creak", 0.8)
 		else:
 			hint = "Terkunci. Kuncinya ada di perpustakaan."
-	if inv.segel == 3 and player.position.distance_to(world_pos(exit_cell)) < 3.0:
-		from_gate = false
-		_end("MATAHARI TERBIT", "Kamu mengingat semuanya. Dulu kamu kesatrianya.\nSaat cahaya kembali, Ratu akhirnya tertidur.")
+	var near_altar := player.position.distance_to(world_pos(exit_cell)) < 6.0
+	if inv.segel == 3 and near_altar:
+		if not ritual_on:
+			ritual_on = true
+			checkpoint = world_pos(Vector2i(17, 14))
+			ghost.position = world_pos(Vector2i(17, 12))
+			stun = 3.0
+			_play("scream", 0.7)
+			_say(["Segel menyala. \"JANGAN! Aku tidak mau tidur!\"", "Bertahan! Angkat lenteramu untuk menahannya."])
+		ritual += delta
+		if ritual >= RITUAL_TIME:
+			ghost.visible = false
+			_end("MATAHARI TERBIT", "Ratu berhenti di depanmu. \"Sudah pagi?\" tanyanya.\nKamu mengangguk. Dia tersenyum, lalu akhirnya tertidur.\nKesatrianya sudah pulang.")
+	elif ritual_on:
+		hint = "Kembali ke altar!"
 
 func _end(title: String, text: String) -> void:
 	playing = false
