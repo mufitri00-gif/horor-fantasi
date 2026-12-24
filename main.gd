@@ -29,6 +29,10 @@ var panel: Control
 var playing := false
 static var bright := 1.0
 static var from_gate := false
+static var quality := 1
+var batches := {}
+var moon_light: DirectionalLight3D
+var cache := {}
 var oil := 100.0
 var hp := 100.0
 var inv := {"ramuan": 0, "minyak": 0, "segel": 0, "kunci": 0}
@@ -68,9 +72,12 @@ func _ready() -> void:
 	_build_materials()
 	_build_world()
 	_build_outside()
+	_build_props()
 	_build_items()
 	_build_player()
 	_build_ghost()
+	_flush()
+	_apply_quality()
 	ui = CanvasLayer.new()
 	add_child(ui)
 	_show_menu()
@@ -100,7 +107,7 @@ func _build_map() -> void:
 	_carve(4, 14, 2, 2)
 	_carve(24, 3, 9, 11)       # kapel
 	_carve(29, 14, 2, 2)
-	_carve(2, 22, 7, 11)       # penjara
+	_carve(2, 22, 5, 11)       # penjara
 	_carve(4, 18, 2, 4)
 	_carve(16, 8, 3, 5)        # lorong ratu
 	_carve(12, 1, 11, 7)       # kamar ratu
@@ -116,7 +123,7 @@ func _build_map() -> void:
 		for y in range(5, 11):
 			grid[x][y] = 0
 	for y in [25, 28]:
-		for x in range(2, 7):
+		for x in range(2, 6):
 			grid[x][y] = 0
 	astar.region = Rect2i(0, 0, W, H)
 	astar.cell_size = Vector2(CELL, CELL)
@@ -199,15 +206,19 @@ func _box(size: Vector3) -> BoxMesh:
 	b.size = size
 	return b
 
-func _cyl(top: float, bottom: float, h: float) -> CylinderMesh:
+func _cyl(top: float, bottom: float, h: float, sides: int = 10) -> CylinderMesh:
 	var c := CylinderMesh.new()
+	c.radial_segments = sides
+	c.rings = 1
 	c.top_radius = top
 	c.bottom_radius = bottom
 	c.height = h
 	return c
 
-func _sphere(r: float) -> SphereMesh:
+func _sphere(r: float, sides: int = 16) -> SphereMesh:
 	var s := SphereMesh.new()
+	s.radial_segments = sides
+	s.rings = maxi(3, sides / 2)
 	s.radius = r
 	s.height = r * 2.0
 	return s
@@ -216,19 +227,20 @@ func _sphere(r: float) -> SphereMesh:
 func _build_world() -> void:
 	env = Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.05, 0.08, 0.16)
+	env.background_color = Color(0.045, 0.035, 0.07)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.45, 0.5, 0.7)
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.glow_enabled = true
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.1, 0.13, 0.22)
+	env.fog_light_color = Color(0.13, 0.12, 0.15)
 	env.fog_sky_affect = 0.0
 	_apply_brightness()
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 	var moon := DirectionalLight3D.new()
+	moon_light = moon
 	moon.light_color = Color(0.55, 0.66, 1.0)
 	moon.light_energy = 0.7
 	moon.shadow_enabled = true
@@ -252,20 +264,20 @@ func _build_world() -> void:
 			if v == 0:
 				if x in [13, 17, 21] and y in [16, 22]:
 					for h in [0.25, HEIGHT - 0.3]:
-						_mesh(body, _box(Vector3(CELL + 0.5, 0.5, CELL + 0.5)), mats.floor, p + Vector3(0, h, 0))
+						_batch(_shared("cap", _box(Vector3(CELL + 0.5, 0.5, CELL + 0.5))), mats.floor, p + Vector3(0, h, 0))
 				if _near_floor(c):
-					_mesh(body, wall_mesh, mats.wall, p + Vector3(0, HEIGHT / 2, 0))
+					_batch(wall_mesh, mats.wall, p + Vector3(0, HEIGHT / 2, 0))
 					var cs := CollisionShape3D.new()
 					cs.shape = wall_shape
 					cs.position = p + Vector3(0, HEIGHT / 2, 0)
 					body.add_child(cs)
 				continue
 			var yard := y >= 29 and x >= 8 and x <= 26
-			_mesh(body, floor_mesh, mats.ground if yard else mats.floor, p + Vector3(0, -0.1, 0))
+			_batch(floor_mesh, mats.ground if yard else mats.floor, p + Vector3(0, -0.1, 0))
 			if not yard:
-				_mesh(body, floor_mesh, mats.wood, p + Vector3(0, HEIGHT + 0.1, 0))
+				_batch(floor_mesh, mats.wood, p + Vector3(0, HEIGHT + 0.1, 0))
 				if y % 2 == 0:
-					_mesh(body, _box(Vector3(CELL, 0.35, 0.4)), mats.wood, p + Vector3(0, HEIGHT - 0.17, 0))
+					_batch(_shared("beam", _box(Vector3(CELL, 0.35, 0.4))), mats.wood, p + Vector3(0, HEIGHT - 0.17, 0), Basis(), 45.0)
 			elif v == 2 and rng.randf() < 0.08 and c != start_cell:
 				_dead_tree(p + Vector3(rng.randf_range(-1, 1), 0, rng.randf_range(-1, 1)), rng)
 			if v == 1 and not yard and (x * 3 + y * 5) % 11 == 0:
@@ -337,7 +349,7 @@ func _flame(pos: Vector3, size: float, parent: Node = null) -> CPUParticles3D:
 	m.albedo_texture = g
 	q.material = m
 	f.mesh = q
-	f.amount = 14
+	f.amount = 9
 	f.lifetime = 0.5
 	f.direction = Vector3.UP
 	f.spread = 12.0
@@ -363,69 +375,58 @@ func path_x(z: float) -> float:
 	return 68.0 + sin((z - GATE_Z) * 0.04) * 16.0 * clampf((z - 175.0) / 40.0, 0.0, 1.0)
 
 func _strip(x0: Callable, x1: Callable, lift: float, mat: Material, cols: int) -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var z := GATE_Z + 1.8
 	while z < 430.0:
-		var z2 := z + 4.0
-		for i in cols:
-			var f0 := float(i) / cols
-			var f1 := float(i + 1) / cols
-			var a := Vector3(lerpf(x0.call(z), x1.call(z), f0), ground_y(z) + lift, z)
-			var b := Vector3(lerpf(x0.call(z), x1.call(z), f1), ground_y(z) + lift, z)
-			var c := Vector3(lerpf(x0.call(z2), x1.call(z2), f1), ground_y(z2) + lift, z2)
-			var d := Vector3(lerpf(x0.call(z2), x1.call(z2), f0), ground_y(z2) + lift, z2)
-			for v in [a, b, c, a, c, d]:
-				st.add_vertex(v)
-		z = z2
-	st.index()
-	st.generate_normals()
-	_mesh(self, st.commit(), mat, Vector3.ZERO)
-
-func _scatter(mesh: Mesh, mat: Material, list: Array) -> void:
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = mesh
-	mm.instance_count = list.size()
-	for i in list.size():
-		mm.set_instance_transform(i, list[i])
-	var mi := MultiMeshInstance3D.new()
-	mi.multimesh = mm
-	mi.material_override = mat
-	add_child(mi)
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for row in 5:
+			var z2 := z + 4.0
+			for i in cols:
+				var f0 := float(i) / cols
+				var f1 := float(i + 1) / cols
+				var a := Vector3(lerpf(x0.call(z), x1.call(z), f0), ground_y(z) + lift, z)
+				var b := Vector3(lerpf(x0.call(z), x1.call(z), f1), ground_y(z) + lift, z)
+				var c := Vector3(lerpf(x0.call(z2), x1.call(z2), f1), ground_y(z2) + lift, z2)
+				var d := Vector3(lerpf(x0.call(z2), x1.call(z2), f0), ground_y(z2) + lift, z2)
+				for v in [a, b, c, a, c, d]:
+					st.add_vertex(v)
+			z = z2
+		st.index()
+		st.generate_normals()
+		_mesh(self, st.commit(), mat, Vector3.ZERO)
 
 func _build_outside() -> void:
-	_strip(func(_z): return -40.0, func(_z): return 180.0, 0.0, mats.ground, 24)
+	_strip(func(_z): return -40.0, func(_z): return 180.0, 0.0, mats.ground, 11)
 	_strip(func(z): return path_x(z) - 2.2, func(z): return path_x(z) + 2.2, 0.06, mats.floor, 2)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 21
-	var trunks := []
-	var leaves := []
-	var grass := []
-	var rocks := []
-	for i in 750:
-		var z := rng.randf_range(175, 428)
-		var x := rng.randf_range(-35, 175)
-		if absf(x - path_x(z)) < 10.0 or absf(x - 68.0) < 26.0:
+	var trees := [_tree_mesh(3), _tree_mesh(8), _tree_mesh(15)]
+	var bark := _flat(Color(0.075, 0.055, 0.05))
+	for i in 620:
+		var z := rng.randf_range(172, 428)
+		var x := rng.randf_range(-30, 170)
+		if absf(x - path_x(z)) < 8.0 or absf(x - 68.0) < 17.0:
 			continue
-		var k := rng.randf_range(0.8, 1.6)
-		var p := Vector3(x, ground_y(z), z)
-		var b := Basis().scaled(Vector3.ONE * k)
-		trunks.append(Transform3D(b, p + Vector3(0, 2.0 * k, 0)))
-		for n in 3:
-			var shrink := 1.0 - n * 0.22
-			leaves.append(Transform3D(b.scaled(Vector3(shrink, 1, shrink)), p + Vector3(0, (3.0 + n * 1.3) * k, 0)))
-	for i in 2600:
+		var k := rng.randf_range(0.8, 1.7)
+		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * k)
+		_batch(trees[i % 3], bark, Vector3(x, ground_y(z), z), b, 90.0)
+	var blade := _shared("blade", _cyl(0.0, 0.07, 0.6, 3))
+	var dry := _flat(Color(0.2, 0.17, 0.09))
+	var rock := _shared("rock", _sphere(0.4, 6))
+	for i in 1100:
 		var z := rng.randf_range(166, 415)
-		var x := path_x(z) + rng.randf_range(2.6, 18.0) * (1 if rng.randf() < 0.5 else -1)
-		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.6, 1.5))
-		grass.append(Transform3D(b, Vector3(x, ground_y(z) + 0.18, z)))
-		if i % 14 == 0:
-			rocks.append(Transform3D(b.scaled(Vector3(1.2, 0.7, 1.0)), Vector3(x, ground_y(z) + 0.1, z)))
-	_scatter(_cyl(0.15, 0.35, 4.0), mats.wood, trunks)
-	_scatter(_cyl(0.0, 2.0, 2.6), _flat(Color(0.05, 0.14, 0.1)), leaves)
-	_scatter(_cyl(0.0, 0.07, 0.45), _flat(Color(0.12, 0.24, 0.12)), grass)
-	_scatter(_sphere(0.4), mats.wall, rocks)
+		var x := path_x(z) + rng.randf_range(2.6, 17.0) * (1 if rng.randf() < 0.5 else -1)
+		var b := Basis.from_euler(Vector3(rng.randf_range(-0.4, 0.4), rng.randf() * TAU, rng.randf_range(-0.4, 0.4)))
+		_batch(blade, dry, Vector3(x, ground_y(z) + 0.2, z), b.scaled(Vector3.ONE * rng.randf_range(0.6, 1.6)), 32.0)
+		if i % 12 == 0:
+			_batch(rock, mats.wall, Vector3(x, ground_y(z) + 0.1, z), b.scaled(Vector3(1.2, 0.7, 1.0)), 55.0)
+	# kuburan, tiang gantungan, gagak
+	for i in 70:
+		var z := rng.randf_range(175, 375)
+		var x := path_x(z) + rng.randf_range(4.0, 8.0) * (1 if i % 2 == 0 else -1)
+		_grave(Vector3(x, ground_y(z), z), rng)
+	for z in [205.0, 262.0, 330.0]:
+		_gallows(Vector3(path_x(z) - 5.5, ground_y(z), z))
 
 	var z := 182.0
 	var side := 1.0
@@ -439,11 +440,10 @@ func _build_outside() -> void:
 		l.omni_range = 10.0
 		l.position = p + Vector3(0, 2.5, 0)
 		l.distance_fade_enabled = true
-		l.distance_fade_begin = 50.0
+		l.distance_fade_begin = 30.0
+		l.distance_fade_length = 8.0
 		add_child(l)
-		var grave := Vector3(path_x(z + 11) - 5.0 * side, ground_y(z + 11) + 0.5, z + 11)
-		_mesh(self, _box(Vector3(0.8, 1.1, 0.2)), mats.wall, grave).rotation.z = rng.randf_range(-0.2, 0.2)
-		z += 22.0
+		z += 28.0
 		side = -side
 
 	# gerbang, menara, dan bulan
@@ -461,14 +461,271 @@ func _build_outside() -> void:
 			_mesh(self, _box(Vector3(0.5, 1.1, 0.2)), window, p + Vector3(0, h - 3.0 - n * 4.0, 2.6))
 	_mesh(self, _box(Vector3(12.0, 3.0, 2.0)), stone, Vector3(68, HEIGHT + 1.5, GATE_Z))
 	_mesh(self, _box(Vector3(34.0, 16.0, 16.0)), stone, Vector3(68, HEIGHT + 8.3, 46))
-	var moon_mat := _flat(Color(0.85, 0.9, 1.0), 1.6)
+	var moon_mat := _flat(Color(1.0, 0.42, 0.25), 1.4)
 	moon_mat.disable_fog = true
 	_mesh(self, _sphere(22.0), moon_mat, Vector3(30, 130, -220))
+
+# ---------- HIASAN ----------
+func _shared(key: String, mesh: Mesh) -> Mesh:
+	if not cache.has(key):
+		cache[key] = mesh
+	return cache[key]
+
+func _batch(mesh: Mesh, mat: Material, pos: Vector3, basis: Basis = Basis(), far: float = 0.0) -> void:
+	var size := 48.0 if pos.z > 170.0 else 12.0
+	var chunk := Vector2i(floori(pos.x / size), floori(pos.z / size))
+	var key := [mesh, mat, chunk, far]
+	if not batches.has(key):
+		batches[key] = {"center": Vector3((chunk.x + 0.5) * size, pos.y, (chunk.y + 0.5) * size), "list": []}
+	batches[key].list.append(Transform3D(basis, pos - batches[key].center))
+
+func _flush() -> void:
+	for key in batches:
+		var e: Dictionary = batches[key]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = key[0]
+		mm.instance_count = e.list.size()
+		for i in e.list.size():
+			mm.set_instance_transform(i, e.list[i])
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = key[1]
+		mi.position = e.center
+		if key[3] > 0.0:
+			mi.visibility_range_end = key[3]
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+	batches.clear()
+
+func _tree_mesh(seed_value: int) -> Mesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var st := SurfaceTool.new()
+	var limb := func(from: Vector3, to: Vector3, r0: float, r1: float):
+		var c := _cyl(r1, r0, from.distance_to(to), 5)
+		var up := (to - from).normalized()
+		var side := up.cross(Vector3.FORWARD).normalized()
+		st.append_from(c, 0, Transform3D(Basis(side, up, side.cross(up)), (from + to) / 2))
+	var p := Vector3.ZERO
+	for i in 4:
+		var next := p + Vector3(rng.randf_range(-0.45, 0.45), 1.4, rng.randf_range(-0.45, 0.45))
+		limb.call(p, next, 0.34 - i * 0.065, 0.28 - i * 0.065)
+		if i > 0:
+			for n in 2:
+				var a := rng.randf() * TAU
+				var elbow := next + Vector3(cos(a), rng.randf_range(0.2, 0.8), sin(a)) * rng.randf_range(0.8, 1.6)
+				limb.call(next, elbow, 0.11, 0.05)
+				for claw in 2:
+					limb.call(elbow, elbow + Vector3(rng.randf_range(-0.7, 0.7), rng.randf_range(-0.5, 0.6), rng.randf_range(-0.7, 0.7)), 0.05, 0.0)
+		p = next
+	return st.commit()
+
+func _part(key: String, mesh: Mesh, mat: Material, pos: Vector3, rot: Vector3 = Vector3.ZERO, far: float = 34.0) -> void:
+	_batch(_shared(key, mesh), mat, pos, Basis.from_euler(rot), far)
+
+func _box_part(size: Vector3, mat: Material, pos: Vector3, rot: Vector3 = Vector3.ZERO, far: float = 34.0) -> void:
+	_part("b" + str(size), _box(size), mat, pos, rot, far)
+
+func _solid(pos: Vector3, size: Vector3) -> void:
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	cs.shape = shape
+	body.add_child(cs)
+	body.position = pos + Vector3(0, size.y / 2, 0)
+	add_child(body)
+
+func _mat_cached(key: String, color: Color, glow: float = 0.0) -> Material:
+	if not cache.has(key):
+		cache[key] = _flat(color, glow)
+	return cache[key]
+
+func _grave(p: Vector3, rng: RandomNumberGenerator) -> void:
+	var tilt := Vector3(rng.randf_range(-0.25, 0.1), rng.randf_range(-0.4, 0.4), rng.randf_range(-0.25, 0.25))
+	if rng.randf() < 0.5:
+		_box_part(Vector3(0.7, 1.0, 0.18), mats.wall, p + Vector3(0, 0.45, 0), tilt, 50.0)
+	else:
+		_box_part(Vector3(0.14, 1.3, 0.12), mats.wood, p + Vector3(0, 0.6, 0), tilt, 50.0)
+		_box_part(Vector3(0.75, 0.13, 0.12), mats.wood, p + Vector3(0, 0.9, 0), tilt, 50.0)
+
+func _gallows(p: Vector3) -> void:
+	_box_part(Vector3(0.25, 4.5, 0.25), mats.wood, p + Vector3(0, 2.25, 0), Vector3.ZERO, 70.0)
+	_box_part(Vector3(2.0, 0.22, 0.22), mats.wood, p + Vector3(0.9, 4.4, 0), Vector3.ZERO, 70.0)
+	_box_part(Vector3(0.04, 1.3, 0.04), _mat_cached("rope", Color(0.3, 0.24, 0.14)), p + Vector3(1.75, 3.7, 0), Vector3.ZERO, 50.0)
+	_part("noose", _torus(0.12, 0.17), cache.rope, p + Vector3(1.75, 2.95, 0), Vector3(PI / 2, 0, 0), 50.0)
+	var black := _mat_cached("raven", Color(0.01, 0.01, 0.015))
+	_part("crow", _sphere(0.18, 6), black, p + Vector3(0.6, 4.68, 0), Vector3.ZERO, 45.0)
+	_part("crowhead", _sphere(0.09, 6), black, p + Vector3(0.6, 4.86, 0.14), Vector3.ZERO, 45.0)
+
+func _torus(inner: float, outer: float) -> TorusMesh:
+	var t_mesh := TorusMesh.new()
+	t_mesh.inner_radius = inner
+	t_mesh.outer_radius = outer
+	t_mesh.rings = 12
+	t_mesh.ring_segments = 6
+	return t_mesh
+
+func _build_props() -> void:
+	var red := _mat_cached("red", Color(0.28, 0.02, 0.03))
+	var iron := _mat_cached("iron", Color(0.17, 0.17, 0.19))
+	var steel := _mat_cached("steel", Color(0.38, 0.4, 0.45))
+	var bone := _mat_cached("bone", Color(0.62, 0.58, 0.47))
+	var gold := _mat_cached("gold", Color(0.55, 0.4, 0.12))
+	var candle := _mat_cached("candle", Color(1.0, 0.65, 0.25), 4.0)
+	var black := _mat_cached("black", Color(0.02, 0.015, 0.02))
+	var web := _mat_cached("web", Color(0.8, 0.82, 0.85, 0.14))
+	web.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 99
+	# karpet merah menuju Ratu
+	var z := 33.0
+	while z < 110.0:
+		_box_part(Vector3(3.0, 0.03, 4.0), red, Vector3(68, 0.02, z + 2.0), Vector3.ZERO, 40.0)
+		for x in [-1.5, 1.5]:
+			_box_part(Vector3(0.1, 0.04, 4.0), gold, Vector3(68 + x, 0.025, z + 2.0))
+		z += 4.0
+	# aula: meja perjamuan, kursi, lilin
+	for x in [46.0, 90.0]:
+		_box_part(Vector3(2.0, 0.16, 11.0), mats.wood, Vector3(x, 1.0, 76))
+		_solid(Vector3(x, 0, 76), Vector3(2.0, 1.1, 11.0))
+		for i in 6:
+			var zz := 71.5 + i * 1.8
+			_box_part(Vector3(1.6, 0.9, 0.15), mats.wood, Vector3(x, 0.47, zz))
+			_box_part(Vector3(0.07, 0.3, 0.07), bone, Vector3(x, 1.22, zz + 0.5))
+			_part("flame", _sphere(0.05, 5), candle, Vector3(x, 1.43, zz + 0.5))
+			_part("plate", _cyl(0.22, 0.2, 0.04, 8), steel, Vector3(x + rng.randf_range(-0.6, 0.6), 1.1, zz))
+			for side in [-1.4, 1.4]:
+				var turn := Vector3(0, rng.randf_range(-0.6, 0.6), 0)
+				_box_part(Vector3(0.6, 0.1, 0.6), mats.wood, Vector3(x + side, 0.55, zz), turn)
+				_box_part(Vector3(0.1, 1.2, 0.6), mats.wood, Vector3(x + side * 1.18, 0.6, zz), turn)
+	# baju zirah di dinding aula
+	for x in [38.8, 97.2]:
+		for zz in [54.0, 82.0, 92.0, 99.0]:
+			var p := Vector3(x, 0, zz)
+			_box_part(Vector3(0.8, 0.25, 0.8), mats.floor, p + Vector3(0, 0.12, 0))
+			_part("leg", _cyl(0.13, 0.11, 0.8, 8), steel, p + Vector3(0, 0.65, -0.16))
+			_part("leg", _cyl(0.13, 0.11, 0.8, 8), steel, p + Vector3(0, 0.65, 0.16))
+			_part("torso", _cyl(0.34, 0.24, 0.75, 8), steel, p + Vector3(0, 1.42, 0))
+			_part("helm", _sphere(0.21, 8), steel, p + Vector3(0, 2.0, 0))
+			_box_part(Vector3(0.45, 0.05, 0.05), black, p + Vector3(0, 2.03, 0), Vector3(0, PI / 2, 0))
+			_part("spear", _cyl(0.03, 0.03, 2.8, 5), mats.wood, p + Vector3(0, 1.4, 0.55))
+			_part("tip", _cyl(0.0, 0.08, 0.35, 6), steel, p + Vector3(0, 2.95, 0.55))
+			_solid(p, Vector3(0.8, 2.2, 0.8))
+	# spanduk robek dan lukisan
+	for x in [38.1, 97.9]:
+		for zz in [58.0, 86.0, 96.0]:
+			for i in 4:
+				var drop := rng.randf_range(1.6, 2.8)
+				_box_part(Vector3(0.05, snappedf(drop, 0.2), 0.34), red, Vector3(x, 4.4 - drop / 2, zz + i * 0.36))
+			_box_part(Vector3(0.08, 0.1, 1.7), gold, Vector3(x, 4.45, zz + 0.54))
+	# perpustakaan: buku di rak
+	var books := [red, _mat_cached("bk1", Color(0.06, 0.14, 0.1)), _mat_cached("bk2", Color(0.2, 0.13, 0.05)), _mat_cached("bk3", Color(0.08, 0.08, 0.2))]
+	for cx in [4, 7]:
+		for side in [-2.04, 2.04]:
+			var x: float = cx * CELL + side
+			for level in [0.6, 1.7, 2.8]:
+				var zz := 18.3
+				while zz < 41.5:
+					var h := snappedf(rng.randf_range(0.5, 0.85), 0.1)
+					_box_part(Vector3(0.14, h, 0.24), books[rng.randi() % 4], Vector3(x, level + h / 2, zz), Vector3.ZERO, 26.0)
+					zz += rng.randf_range(0.27, 0.5)
+				_box_part(Vector3(0.3, 0.1, 23.8), mats.wood, Vector3(x, level - 0.05, 29.9))
+	for i in 40:
+		_box_part(Vector3(0.4, 0.08, 0.3), books[i % 4], Vector3(rng.randf_range(9, 39), 0.06, rng.randf_range(11, 51)), Vector3(0, rng.randf() * TAU, 0), 26.0)
+	# kapel: bangku dan salib
+	for zz in [23.0, 29.0, 35.0, 41.0]:
+		for x in [104.0, 116.0]:
+			var turn := Vector3(0, rng.randf_range(-0.15, 0.15), 0)
+			_box_part(Vector3(4.0, 0.12, 0.6), mats.wood, Vector3(x, 0.55, zz), turn)
+			_box_part(Vector3(4.0, 0.8, 0.12), mats.wood, Vector3(x, 0.8, zz + 0.35), turn)
+			_solid(Vector3(x, 0, zz + 0.1), Vector3(4.0, 1.1, 0.7))
+	_box_part(Vector3(0.35, 3.6, 0.25), mats.wood, Vector3(110, 2.2, 10.4))
+	_box_part(Vector3(1.9, 0.35, 0.25), mats.wood, Vector3(110, 3.0, 10.4))
+	# penjara: jeruji, rantai, tulang
+	for zz in [100.0, 112.0]:
+		for i in 38:
+			for side in [-2.08, 2.08]:
+				_part("bar", _cyl(0.035, 0.035, 3.4, 5), iron, Vector3(6.3 + i * 0.42, 1.7, zz + side))
+	for i in 18:
+		var p := Vector3(rng.randf_range(8, 25), 0, rng.randf_range(88, 128))
+		for n in 8:
+			_part("link", _torus(0.05, 0.09), iron, p + Vector3(0, HEIGHT - 0.1 - n * 0.15, 0), Vector3(PI / 2, (n % 2) * PI / 2, 0))
+	for i in 14:
+		var p := Vector3(rng.randf_range(7, 25), 0.14, rng.randf_range(87, 129))
+		_part("skull", _sphere(0.16, 8), bone, p)
+		for x in [-0.06, 0.06]:
+			_part("eye", _sphere(0.035, 5), black, p + Vector3(x, 0.02, 0.14))
+		for n in 3:
+			_box_part(Vector3(0.6, 0.06, 0.06), bone, p + Vector3(rng.randf_range(-0.7, 0.7), -0.08, rng.randf_range(-0.7, 0.7)), Vector3(0, rng.randf() * TAU, 0))
+	# kamar Ratu: takhta dan peti mati
+	_box_part(Vector3(4.0, 0.3, 2.4), mats.floor, Vector3(68, 0.15, 4.0))
+	_box_part(Vector3(1.6, 1.0, 1.0), mats.wood, Vector3(68, 0.8, 3.6))
+	_box_part(Vector3(1.8, 3.4, 0.3), mats.wood, Vector3(68, 2.0, 2.9))
+	_box_part(Vector3(1.2, 2.4, 0.05), red, Vector3(68, 2.2, 3.08))
+	_solid(Vector3(68, 0, 3.8), Vector3(2.0, 2.0, 1.6))
+	for p in [Vector3(51, 0, 10), Vector3(85, 0, 10), Vector3(51, 0, 22), Vector3(85, 0, 22), Vector3(40, 0, 118), Vector3(98, 0, 122)]:
+		_box_part(Vector3(1.1, 0.7, 2.4), black, p + Vector3(0, 0.35, 0), Vector3(0, rng.randf_range(-0.2, 0.2), 0))
+		_box_part(Vector3(0.1, 0.03, 1.1), gold, p + Vector3(0, 0.72, 0))
+		_box_part(Vector3(0.55, 0.03, 0.1), gold, p + Vector3(0, 0.72, -0.25))
+		_solid(p, Vector3(1.1, 0.7, 2.4))
+	# halaman: nisan
+	for i in 46:
+		var x := rng.randf_range(36, 56) if i % 2 == 0 else rng.randf_range(80, 100)
+		_grave(Vector3(x, 0, rng.randf_range(120, 153)), rng)
+	# sarang laba-laba di sudut ruangan
+	var tri := ArrayMesh.new()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3(2.2, 0, 0), Vector3(0, 0, 2.2)])
+	arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP])
+	tri.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	for r in [[10, 13, 15, 13], [2, 3, 9, 11], [24, 3, 9, 11], [2, 22, 7, 11], [12, 1, 11, 7]]:
+		var x0: float = r[0] * CELL - 2.0
+		var z0: float = r[1] * CELL - 2.0
+		var x1: float = x0 + r[2] * CELL
+		var z1: float = z0 + r[3] * CELL
+		for c in [[x0, z0, 0.0], [x1, z0, -PI / 2], [x1, z1, PI], [x0, z1, PI / 2]]:
+			_batch(tri, web, Vector3(c[0], HEIGHT - 0.5, c[1]), Basis(Vector3.UP, c[2]), 30.0)
+
+func _wind_sound() -> AudioStreamWAV:
+	var rate := 11025
+	var n := rate * 6
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var low := 0.0
+	for i in n:
+		low = lerpf(low, randf_range(-1, 1), 0.035)
+		var phase := float(i) / n * TAU
+		var swell := 0.45 + 0.3 * sin(phase * 2.0) + 0.2 * sin(phase * 5.0)
+		var howl := sin(float(i) / rate * TAU * 310.0 + sin(phase * 3.0) * 40.0) * maxf(0.0, sin(phase)) * 0.035
+		data.encode_s16(i * 2, int(clampf(low * swell * 1.6 + howl, -1, 1) * 14000))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = rate
+	w.data = data
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_end = n
+	return w
+
+# ---------- GRAFIS ----------
+func _apply_quality() -> void:
+	var vp := get_viewport()
+	vp.scaling_3d_scale = [0.55, 0.7, 1.0][quality]
+	vp.msaa_3d = Viewport.MSAA_2X if quality == 2 else Viewport.MSAA_DISABLED
+	Engine.max_fps = 60
+	moon_light.shadow_enabled = quality == 2
+	lamp.shadow_enabled = quality == 2
+	env.glow_enabled = quality > 0
+
+func _quality_name() -> String:
+	return "Grafis: " + ["Rendah", "Sedang", "Tinggi"][quality]
 
 # ---------- ITEM & PINTU ----------
 func _build_items() -> void:
 	var list := [["segel", 2, 8], ["segel", 31, 8], ["segel", 3, 30], ["kunci", 9, 4],
-		["ramuan", 23, 24], ["ramuan", 30, 3], ["ramuan", 8, 31],
+		["ramuan", 23, 24], ["ramuan", 30, 3], ["ramuan", 5, 31],
 		["minyak", 11, 14], ["minyak", 29, 17], ["minyak", 5, 16], ["minyak", 20, 32]]
 	var colors := {"segel": Color(1.0, 0.75, 0.2), "kunci": Color(0.8, 0.85, 0.9), "ramuan": Color(0.9, 0.08, 0.1), "minyak": Color(1.0, 0.45, 0.05)}
 	for e in list:
@@ -551,6 +808,11 @@ func _build_player() -> void:
 	lamp.shadow_enabled = true
 	lamp.position = Vector3(0.15, 0.1, -0.5)
 	cam.add_child(lamp)
+	var wind := AudioStreamPlayer.new()
+	wind.stream = _wind_sound()
+	wind.volume_db = -8.0
+	wind.autoplay = true
+	player.add_child(wind)
 	add_child(player)
 	player.position = Vector3(path_x(SPAWN_Z), ground_y(SPAWN_Z), SPAWN_Z)
 	if from_gate:
@@ -691,7 +953,7 @@ func _screen(title: String, text: String, buttons: Array, slider: bool = false) 
 	var box := VBoxContainer.new()
 	box.set_anchors_preset(Control.PRESET_FULL_RECT)
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
-	box.add_theme_constant_override("separation", 14)
+	box.add_theme_constant_override("separation", 6)
 	panel.add_child(box)
 	for pair in [[title, 58, Color(0.95, 0.75, 0.4)], [text, 30, Color(0.85, 0.85, 0.85)]]:
 		var l := Label.new()
@@ -704,13 +966,23 @@ func _screen(title: String, text: String, buttons: Array, slider: bool = false) 
 	for b in buttons:
 		var btn := Button.new()
 		btn.text = b[0]
-		btn.custom_minimum_size = Vector2(420, 82)
+		btn.custom_minimum_size = Vector2(420, 66)
 		btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		btn.add_theme_font_size_override("font_size", 34)
 		btn.pressed.connect(b[1])
 		box.add_child(btn)
 	if slider:
 		_slider(box)
+		var q := Button.new()
+		q.text = _quality_name()
+		q.custom_minimum_size = Vector2(420, 62)
+		q.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		q.add_theme_font_size_override("font_size", 28)
+		q.pressed.connect(func():
+			quality = (quality + 1) % 3
+			_apply_quality()
+			q.text = _quality_name())
+		box.add_child(q)
 
 func _show_menu() -> void:
 	var buttons := [["Mulai", func():
@@ -797,6 +1069,7 @@ func _draw_hud() -> void:
 	var s := get_viewport().get_visible_rect().size
 	if hurt > 0.0:
 		hud.draw_rect(Rect2(Vector2.ZERO, s), Color(0.6, 0, 0, hurt * 0.4))
+	_text(Vector2(s.x - 280, 78), "%d FPS" % Engine.get_frames_per_second(), 22)
 	_bar(24, "Darah", hp, Color(0.85, 0.12, 0.12))
 	_bar(58, "Minyak", oil, Color(1.0, 0.62, 0.12))
 	var m := _mission()
@@ -942,7 +1215,7 @@ func _lights() -> void:
 	for tc in torches:
 		var l: OmniLight3D = tc.light
 		var d := l.position.distance_to(here)
-		l.visible = d < 34.0
+		l.visible = d < [20.0, 26.0, 34.0][quality]
 		l.shadow_enabled = false
 		var dim := 1.0
 		if chasing and l.position.distance_to(ghost.position) < 12.0:
@@ -952,7 +1225,7 @@ func _lights() -> void:
 		if l.visible:
 			near.append([d, l])
 	near.sort_custom(func(a, b): return a[0] < b[0])
-	for i in mini(3, near.size()):
+	for i in mini(3 if quality == 2 else 0, near.size()):
 		near[i][1].shadow_enabled = true
 
 func _move(delta: float) -> void:
