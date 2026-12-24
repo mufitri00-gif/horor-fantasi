@@ -9,8 +9,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
@@ -25,21 +25,8 @@ jobs:
           unzip -q tpl.tpz -d $RUNNER_TEMP/tpl
           mv $RUNNER_TEMP/tpl/templates/* ~/.local/share/godot/export_templates/$GV.stable/
           rm godot.zip tpl.tpz
-      - name: Unduh tekstur (ambientCG, CC0)
-        run: |
-          get() {
-            if curl -sSLfo t.zip "https://ambientcg.com/get?file=$2_1K-JPG.zip" && unzip -oq t.zip -d t_$1; then
-              cp t_$1/*_Color.jpg tex_$1_color.jpg
-              cp t_$1/*_NormalGL.jpg tex_$1_normal.jpg
-            else
-              echo "::warning::Tekstur $2 gagal diunduh, pakai warna cadangan"
-            fi
-            rm -rf t.zip t_$1
-          }
-          get wall Bricks059
-          get floor PavingStones070
-          get ground Ground037
-          get wood Wood051
+      - name: Unduh aset 3D (Poly Haven, CC0)
+        run: bash aset.sh
       - name: Siapkan Android
         run: |
           keytool -genkeypair -keystore $RUNNER_TEMP/debug.keystore -storepass android -keypass android \
